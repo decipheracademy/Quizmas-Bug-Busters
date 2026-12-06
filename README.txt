@@ -2,14 +2,17 @@ BUG BUSTERS: RESCUE THE WEB APP
 Quizmas Season 3 · Coding Track · Game 2 (with class levels)
 
 WHAT IT IS
-The Quizmas Score Counter app is broken. Students read each bug report and choose the fix; no typing.
+The Quizmas Score Counter app is broken. Students inspect each bug (tap the 🐞 on the app or in the code),
+read the bug report, and drag the right code block into the gap. No typing.
   1. Fix the layout     – CSS selectors (tag, .class, #id), padding vs margin, flexbox (display, justify-content,
                           align-items, flex-wrap)
   2. Repair the logic   – let/const, strings, booleans, the if condition, a loop, and the DOM workflow:
-                          select the button (querySelector), listen for a click (addEventListener), update the page (textContent)
+                          select the button (querySelector), listen for a click (addEventListener), update the page (textContent),
+                          fixed on a wiring board that connects the +1 button to the score on screen
   3. Test & ask smart   – click the real repaired app until it says Champion!, order a C-T-C-R prompt
                           (Context, Task, Constraints, Result), and judge which AI coding habits are safe or unsafe
-The app on the right is real HTML, CSS and JavaScript: every fix changes it, and the Console shows real errors.
+The app on the right is real HTML, CSS and JavaScript: every fix changes it. App health, points and a first-time
+streak show progress. The Console appears in Stage 2 and explains each JavaScript error in plain words.
 No live AI is used; the AI questions are fixed examples.
 Score out of 100: CSS selectors 25 · Box model & flexbox 20 · Variables & conditions 20 · DOM event & update 25 ·
 Test & safe AI 10. Results show a level title, one strength and one tip.

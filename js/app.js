@@ -6,7 +6,7 @@ import { attemptsSoFar, registerAttempt, saveResult, flush, normaliseId } from "
 import { renderGradePicker, bandOf, timeFactor, gradeById } from "./grades.js";
 import { SETTINGS } from "./bands.js";
 import { BUGS, CTCR, SAFETY } from "./bugs.js";
-import { appPage, codeFiles } from "./model.js";
+import { appPage, codeFiles, jsWithTokens } from "./model.js";
 import * as SC from "./scoring.js";
 
 const CFG = window.BB_CONFIG;
@@ -85,7 +85,7 @@ async function runLoader() {
 function showIntro() {
   show("intro");
   const demo = SETTINGS.designer;
-  $("introFrame").srcdoc = appPage(demo, {}, "body{zoom:.8}");
+  $("introFrame").srcdoc = appPage(demo, {}, { extraCss: "body{zoom:.8}" });
   const layer = $("bugLayer");
   const bugs = [];
   for (let i = 0; i < 6; i++) {
@@ -114,7 +114,7 @@ function showIntro() {
       await new Promise((r) => setTimeout(r, 170));
     }
     const fixed = Object.fromEntries([...demo.s1, ...demo.s2].map((id) => [id, BUGS[id].answer]));
-    $("introFrame").srcdoc = appPage(demo, fixed, "body{zoom:.8}");
+    $("introFrame").srcdoc = appPage(demo, fixed, { extraCss: "body{zoom:.8}" });
     $("labLabel").textContent = "Let's fix it for real!";
     sfx.chime();
     await new Promise((r) => setTimeout(r, 1300));
@@ -168,11 +168,18 @@ function startGame() {
   S.set = SETTINGS[S.band.key];
   S.fixed = {};
   S.tries = {};
+  S.auto = {};
+  S.active = null;
+  S.splat = null;
+  S.streak = 0;
+  S.bestStreak = 0;
+  S.points = 0;
   S.test = false;
   S.clicks = 0;
   S.ctcr = {};
   S.ctcrChecked = false;
   S.ctcrScore = null;
+  S.ctcrOrder = null;
   S.safety = {};
   S.safetyItems = shuffle(SAFETY.slice(0, B().safety));
   S.startedAt = performance.now();
@@ -184,8 +191,14 @@ function startGame() {
 
 // ---------------------------------------------------------------- the live app
 let codeMode = false;
+function markers() {
+  if (S.stage !== 1) return [];
+  const list = B().s1.filter((id) => S.fixed[id] == null).map((id) => ({ id, ...BUGS[id].target, active: S.active === id }));
+  if (S.splat) list.push({ id: S.splat, ...BUGS[S.splat].target, splat: true });
+  return list;
+}
 function refreshFrame(flash = true) {
-  $("frame").srcdoc = appPage(B(), S.fixed);
+  $("frame").srcdoc = appPage(B(), S.fixed, { markers: markers() });
   setConsole(null);
   if (codeMode) {
     const f = codeFiles(B(), S.fixed);
@@ -193,9 +206,19 @@ function refreshFrame(flash = true) {
   }
   if (flash) { const v = document.querySelector("#browser .br-view"); v.classList.remove("flash-frame"); void v.offsetWidth; v.classList.add("flash-frame"); }
 }
+// The console only matters once students work on the JavaScript (Stage 2), and it speaks plainly.
+function friendly(msg) {
+  const m = String(msg);
+  if (/null/.test(m)) return "The script can't find the button on the page.";
+  if (/not a function/.test(m)) return "The script uses a command that doesn't exist.";
+  if (/constant/.test(m)) return "The script tried to change a const variable.";
+  return "The script stopped with an error.";
+}
 function setConsole(msg) {
-  $("console").classList.toggle("err", !!msg);
-  $("consoleText").textContent = msg ? "✖ " + msg : "no errors";
+  const c = $("console");
+  c.hidden = S.stage < 2;
+  c.classList.toggle("err", !!msg);
+  $("consoleText").innerHTML = msg ? `🐞 ${esc(friendly(msg))} <small>${esc(msg)}</small>` : "✔ No errors";
 }
 $("viewBtn").addEventListener("click", () => {
   codeMode = !codeMode;
@@ -211,11 +234,57 @@ $("browserToggle").addEventListener("click", () => {
 window.addEventListener("message", (e) => {
   const d = e.data;
   if (!d || !d.bb || e.source !== $("frame").contentWindow) return;
-  if (d.bb === "error") { setConsole(d.msg); sfx.wrong(); }
+  if (d.bb === "error" && S.stage >= 2) setConsole(d.msg);
+  if (d.bb === "inspect" && S.stage === 1 && S.onInspect) S.onInspect(d.id);
   if (d.bb === "click" && S.stage === 3) S.clicks++;
   if (d.bb === "score" && S.stage === 3) S.onScore && S.onScore(d.v);
   if (d.bb === "message" && S.stage === 3 && d.v) S.onWin && S.onWin(d.v);
 });
+
+// ---------------------------------------------------------------- drag (mouse and touch) with tap as a fallback
+// Elements with data-drag can be dragged onto elements with data-dropzone.
+let dragH = null;
+function startDrag(e, el, onDrop, onTap) {
+  e.preventDefault();
+  audio.unlock();
+  const sx = e.clientX, sy = e.clientY, r0 = el.getBoundingClientRect();
+  let ghost = null, moved = false, zone = null;
+  const mv = (ev) => {
+    if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 7) return;
+    if (!moved) {
+      moved = true;
+      ghost = el.cloneNode(true);
+      ghost.classList.add("ghost");
+      ghost.style.width = r0.width + "px";
+      document.body.appendChild(ghost);
+      el.classList.add("lifted");
+    }
+    ghost.style.left = ev.clientX - r0.width / 2 + "px";
+    ghost.style.top = ev.clientY - r0.height / 2 + "px";
+    document.querySelectorAll(".hot").forEach((x) => x.classList.remove("hot"));
+    const under = document.elementFromPoint(ev.clientX, ev.clientY);
+    zone = under && under.closest("[data-dropzone]");
+    if (zone) zone.classList.add("hot");
+    const sc = $("benchBody"), br = sc.getBoundingClientRect();
+    if (ev.clientY < br.top + 30) sc.scrollTop -= 8; else if (ev.clientY > br.bottom - 30) sc.scrollTop += 8;
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", mv);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    document.querySelectorAll(".hot").forEach((x) => x.classList.remove("hot"));
+    el.classList.remove("lifted");
+    if (!moved) { onTap && onTap(el); return; }
+    const ok = zone ? onDrop(el, zone) : false;
+    if (ok === false && ghost) {
+      // bounce back to the tray
+      gsap.to(ghost, { left: r0.left, top: r0.top, duration: 0.35, ease: "back.out(1.6)", onComplete: () => ghost.remove() });
+    } else if (ghost) ghost.remove();
+  };
+  window.addEventListener("pointermove", mv);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
 
 // ---------------------------------------------------------------- timer and stage cards
 let timerHandle = null, timeLeft = 0, timeTotal = 1, onTimeUp = null;
@@ -259,85 +328,185 @@ function setStage(n, title) {
 const body = (html) => { $("benchBody").innerHTML = html; };
 const actions = (html) => { $("benchActions").innerHTML = html; };
 
-// ---------------------------------------------------------------- STAGES 1 and 2: one bug at a time
-function runBugs(n, ids, words, title, next) {
+// ---------------------------------------------------------------- STAGES 1 and 2: inspect, then drag in the fix
+// Stage 1: bugs crawl on the app itself; tap one to inspect it.
+// Stage 2: bugs sit in the script; the DOM bugs are fixed on a wiring board (select → listen → update).
+const VALUE = (id) => { const bk = BUGS[id].bucket; const n = [...B().s1, ...B().s2].filter((x) => BUGS[x].bucket === bk).length; return SC.BUCKETS[bk] / n; };
+function targetsFor(n) {
+  const ids = n === 1 ? B().s1 : B().s2;
+  const t = ids.filter((id) => BUGS[id].bucket !== "dom").map((id) => ({ key: id, ids: [id] }));
+  const dom = ids.filter((id) => BUGS[id].bucket === "dom");
+  if (dom.length) t.push({ key: "dom", ids: dom });
+  return t;
+}
+const solved = (t) => t.ids.every((id) => S.fixed[id] != null);
+function snippetHtml(bug, fill, zone) {
+  const parts = esc(bug.code).split("▢");
+  const gap = fill != null ? `<span class="gap fixed">${esc(fill)}</span>` : `<span class="gap" ${zone ? 'data-dropzone="gap"' : ""}>drop here</span>`;
+  return `${parts[0]}${gap}${parts[1] || ""}`;
+}
+function runStage(n, title, next) {
   setStage(n, title);
+  S.active = null;
+  S.splat = null;
   refreshFrame(false);
   body("");
   actions("");
-  return stageCard(n, title, words).then(() => {
-    const set = B();
-    let qi = 0, wrong = 0, revealed = false, locked = false, done = false;
-    const dots = () => `<div class="dots">${ids.map((id, i) => `<i class="${i < qi ? (S.tries[id] === 0 ? "ok" : S.tries[id] === 1 ? "half" : "miss") : i === qi ? "on" : ""}"></i>`).join("")}</div>`;
-    const snippet = (bug, fill) => {
-      const parts = esc(bug.code).split("▢");
-      return `<pre class="snippet"><span class="file">${bug.file}</span>${parts[0]}<span class="gap ${fill ? "fixed" : ""}">${fill ? esc(fill) : "?"}</span>${parts[1] || ""}</pre>`;
+  const targets = targetsFor(n);
+  const total = targets.reduce((a, t) => a + t.ids.length, 0);
+  return stageCard(n, title, n === 1 ? B().words.s1 : B().words.s2).then(() => {
+    let done = false, busy = false, wrong = 0, revealed = false, opts = [];
+    const left = () => targets.reduce((a, t) => a + t.ids.filter((id) => S.fixed[id] == null).length, 0);
+    const health = () => {
+      const fixed = total - left();
+      return `<div class="health"><span>🐞 ${left()} bug${left() === 1 ? "" : "s"} left</span><div class="hbar"><i style="width:${(fixed / total) * 100}%"></i></div><span>App health ${Math.round((fixed / total) * 100)}%</span></div>
+        ${S.streak >= 2 ? `<p class="streak">🔥 ${S.streak} first-time fixes in a row!</p>` : ""}`;
     };
-    const ask = () => {
-      const bug = BUGS[ids[qi]];
+    const overview = () => {
+      S.active = null;
+      if (n === 1) {
+        const rows = targets.map((t, i) => {
+          const id = t.ids[0], ok = solved(t);
+          return `<button class="bug-row ${ok ? "ok" : ""}" data-open="${t.key}" ${ok ? "disabled" : ""}><span class="bi">${ok ? "✔" : "🐞"}</span><span>Bug ${i + 1} · ${BUGS[id].where}</span><span class="go">${ok ? "squashed" : "Inspect ›"}</span></button>`;
+        }).join("");
+        body(`${health()}<h3>🔍 Inspect the app</h3><p>Bugs are crawling over the broken parts of the app. <b>Tap a 🐞 on the app</b> (or a bug below) to inspect it, then drag in the right CSS fix.</p><div class="bug-rows">${rows}</div>`);
+      } else {
+        const jsIds = targets.filter((t) => t.key !== "dom").map((t) => t.key);
+        const domT = targets.find((t) => t.key === "dom");
+        let code = highlight(jsWithTokens(B(), S.fixed, [...jsIds, ...(domT ? domT.ids : [])]), "js");
+        code = code.replace(/\u0001(\w+)\u0001/g, (m, id) => `<button class="cbug" data-open="${BUGS[id].bucket === "dom" ? "dom" : id}" aria-label="Inspect this bug">🐞</button>`);
+        body(`${health()}<h3>🔍 Inspect the script</h3><p>Each 🐞 marks a broken spot in <b>script.js</b>. Tap one to inspect it. The bugs on the last lines stop the +1 button working: fix those on the wiring board.</p>
+          <pre class="snippet full"><span class="file">script.js</span>${code}</pre>`);
+      }
+      actions(`<span class="grow"></span><span class="bench-note">${total - left()}/${total} fixed</span>`);
+      if (n === 1) refreshFrame(false);
+    };
+    const open = (key) => {
+      if (done || busy) return;
+      const t = targets.find((x) => x.key === key);
+      if (!t || solved(t)) return;
+      S.active = key;
       wrong = 0;
       revealed = false;
-      locked = false;
-      const opts = shuffle([bug.answer, ...bug.options.filter((o) => o !== bug.answer)].slice(0, set.maxOptions));
-      body(`${dots()}
-        <div class="bug-report"><small>🐞 Bug ${qi + 1} of ${ids.length}</small><b>${esc(bug.report)}</b>${bug.clue ? `<span class="clue">${esc(bug.clue)}</span>` : ""}</div>
-        <div id="snip">${snippet(bug)}</div>
-        <div class="fix-opts">${opts.map((o) => `<button class="tag-opt" data-opt="${escA(o)}"><code>${esc(o)}</code></button>`).join("")}</div>
-        ${set.hints && bug.hint ? `<p class="hint-line">💡 ${esc(bug.hint)}</p>` : ""}
-        <p class="why" id="why"></p>`);
-      gsap.from(".tag-opt", { y: 14, opacity: 0, duration: 0.3, stagger: 0.06 });
+      const id = t.ids.find((x) => S.fixed[x] == null);
+      const bug = BUGS[id];
+      opts = shuffle([bug.answer, ...bug.options.filter((o) => o !== bug.answer)].slice(0, B().maxOptions));
+      let work;
+      if (key === "dom") {
+        const steps = t.ids.map((sid) => {
+          const sb = BUGS[sid], st = S.fixed[sid] != null ? "ok" : sid === id ? "now" : "later";
+          return `<div class="bstep ${st}"><small>${st === "ok" ? "✔ " : ""}${sb.step}</small><code>${st === "later" ? esc(sb.code.replace("▢", "…")) : snippetHtml(sb, S.fixed[sid], sid === id)}</code></div>`;
+        }).join('<div class="wire"></div>');
+        work = `<div class="board"><div class="bnode">🔘 the <b>+1 point</b> button</div><div class="wire"></div>${steps}<div class="wire"></div><div class="bnode">🔢 the <b>score</b> on screen</div></div>`;
+      } else work = `<pre class="snippet"><span class="file">${bug.file}</span>${snippetHtml(bug, null, true)}</pre>`;
+      body(`${health()}
+        <div class="bug-report"><small>🐞 ${key === "dom" ? "The +1 button does nothing" : "Bug report"}</small><b>${esc(bug.report)}</b>${bug.clue ? `<span class="clue">${esc(bug.clue)}</span>` : ""}</div>
+        ${work}
+        ${B().hints && bug.hint ? `<p class="hint-line">💡 ${esc(bug.hint)}</p>` : ""}`);
+      actions(`<div class="fix-dock"><p class="why" id="why"></p><p class="tray-label">Drag the right code block into the gap (or tap it):</p>
+        <div class="tray">${opts.map((o) => `<button class="fblock" data-drag data-val="${escA(o)}">${esc(o)}</button>`).join("")}</div>
+        <div class="dock-row"><button class="tool" id="backBtn">‹ <span>All bugs</span></button><span class="grow"></span><span class="bench-note">${total - left()}/${total} fixed</span></div></div>`);
+      document.querySelector(".bstep.now")?.scrollIntoView({ block: "nearest" });
+      gsap.from(".fblock", { y: 16, opacity: 0, duration: 0.3, stagger: 0.06 });
+      if (n === 1) refreshFrame(false);
+    };
+    const tryFix = (val, blockEl) => {
+      const t = targets.find((x) => x.key === S.active);
+      if (!t || busy) return false;
+      const id = t.ids.find((x) => S.fixed[x] == null);
+      const bug = BUGS[id];
+      if (val !== bug.answer) {
+        wrong++;
+        S.tries[id] = Math.min(2, (S.tries[id] || 0) + 1);
+        S.streak = 0;
+        sfx.wrong();
+        if (blockEl) { blockEl.classList.add("wrong"); gsap.fromTo(blockEl, { x: -8 }, { x: 0, duration: 0.4, ease: "elastic.out(1, 0.3)" }); }
+        $("why").className = "why";
+        $("why").textContent = `✖ ${bug.why[val] || "That doesn't fix it."}`;
+        if (wrong >= 2 && !revealed) {
+          revealed = true;
+          [...document.querySelectorAll(".fblock")].find((b) => b.dataset.val === bug.answer)?.classList.add("reveal");
+          $("why").textContent += " The glowing block is the fix: drag it in.";
+        }
+        return false;
+      }
+      // right!
+      busy = true;
+      if (S.tries[id] == null) S.tries[id] = 0;
+      const first = S.tries[id] === 0;
+      S.streak = first ? S.streak + 1 : 0;
+      S.bestStreak = Math.max(S.bestStreak, S.streak);
+      S.fixed[id] = bug.answer;
+      const pts = VALUE(id) * (S.tries[id] === 0 ? 1 : S.tries[id] === 1 ? 0.5 : 0);
+      S.points += pts;
+      sfx.chime();
+      const gap = document.querySelector('[data-dropzone="gap"]');
+      if (gap) {
+        gap.outerHTML = `<span class="gap fixed">${esc(bug.answer)}</span>`;
+        const g = document.querySelector(".gap.fixed:last-of-type") || document.querySelector(".gap.fixed");
+        const r = (g || document.body).getBoundingClientRect();
+        burst(r.left + r.width / 2, r.top + r.height / 2, ["💥", "✦", "🐞"], 12);
+        popPoints(r.left + r.width / 2, r.top, pts);
+      }
+      document.querySelectorAll(".fblock").forEach((b) => { b.disabled = true; });
+      $("why").className = "why ok";
+      $("why").textContent = first ? "✔ Squashed! Look at the app." : "✔ Fixed! Look at the app.";
+      if (n === 1) S.splat = id;
+      refreshFrame();
+      S.splat = null;
+      setTimeout(() => {
+        busy = false;
+        if (left() === 0) { finish("done"); return; }
+        if (!solved(t)) open(t.key); else overview();
+      }, 1300);
+      return true;
     };
     const finish = (why) => {
       if (done) return;
       done = true;
       stopTimer();
+      S.onInspect = null;
       $("benchBody").onclick = null;
+      $("benchActions").onpointerdown = null;
+      $("benchActions").onclick = null;
       if (why === "time") {
-        // bugs not reached get no marks, but they are fixed so the app can be tested
-        for (let i = qi; i < ids.length; i++) { if (S.tries[ids[i]] == null) S.tries[ids[i]] = 2; S.fixed[ids[i]] = BUGS[ids[i]].answer; }
+        // bugs not fixed get no marks, but they are fixed so the app can be tested
+        for (const t of targets) for (const id of t.ids) if (S.fixed[id] == null) { S.tries[id] = 2; S.auto[id] = true; S.fixed[id] = BUGS[id].answer; }
+        S.active = null;
         refreshFrame();
         toast(n === 1 ? "Time's up! On to the JavaScript." : "Time's up! Let's test the app.");
-      }
-      setTimeout(next, why === "time" ? 1000 : 600);
-    };
-    $("benchBody").onclick = (e) => {
-      const b = e.target.closest(".tag-opt");
-      if (!b || locked || done) return;
-      audio.unlock();
-      const id = ids[qi], bug = BUGS[id], pick = b.dataset.opt;
-      if (pick === bug.answer) {
-        locked = true;
-        b.classList.add("right");
-        S.tries[id] = revealed ? 2 : Math.min(2, wrong);
-        S.fixed[id] = bug.answer;
-        $("snip").innerHTML = snippet(bug, bug.answer);
-        $("why").className = "why ok";
-        $("why").textContent = "✔ Bug fixed! Look at the app.";
-        sfx.chime();
-        const r = b.getBoundingClientRect();
-        burst(r.left + r.width / 2, r.top + r.height / 2, ["💥", "✦", "🐞"], 10);
-        refreshFrame();
-        setTimeout(() => { qi++; if (qi >= ids.length) finish("done"); else ask(); }, 1100);
       } else {
-        wrong++;
-        b.classList.add("wrong");
-        sfx.wrong();
-        gsap.fromTo(b, { x: -6 }, { x: 0, duration: 0.3, ease: "elastic.out(1, 0.3)" });
-        $("why").className = "why";
-        $("why").textContent = `✖ ${bug.why[pick] || "That doesn't fix it."}`;
-        if (wrong >= 2 && !revealed) {
-          revealed = true;
-          $("benchBody").querySelector(`[data-opt="${CSS.escape(bug.answer)}"]`)?.classList.add("reveal");
-          $("why").textContent += " The glowing one is the fix. Tap it to continue.";
-        }
+        sfx.fanfare();
+        toast(n === 1 ? "🎉 Layout fixed! Now the JavaScript…" : "🎉 Logic fixed! Time to test.");
       }
+      setTimeout(next, 1300);
     };
-    ask();
+    S.onInspect = (id) => { sfx.pop(); open(id); };
+    $("benchBody").onclick = (e) => {
+      const o = e.target.closest("[data-open]");
+      if (o && !o.disabled) { sfx.pop(); open(o.dataset.open); }
+    };
+    $("benchActions").onpointerdown = (e) => {
+      const b = e.target.closest(".fblock");
+      if (!b || b.disabled) return;
+      startDrag(e, b, (el, zone) => (zone.dataset.dropzone === "gap" ? tryFix(el.dataset.val, el) : false), (el) => tryFix(el.dataset.val, el));
+    };
+    $("benchActions").onclick = (e) => { if (e.target.closest("#backBtn") && !busy) { sfx.pop(); overview(); } };
+    overview();
     startTimer(stageTime(n), finish);
   });
 }
-const stage1 = () => runBugs(1, B().s1, B().words.s1, "Fix the Layout", stage2);
-const stage2 = () => runBugs(2, B().s2, B().words.s2, "Repair the Logic", stage3);
+function popPoints(x, y, pts) {
+  const p = document.createElement("div");
+  p.className = "pts-pop";
+  p.textContent = pts > 0 ? `+${Math.round(pts * 10) / 10}` : "+0";
+  p.style.left = x + "px";
+  p.style.top = y + "px";
+  document.body.appendChild(p);
+  gsap.to(p, { y: -60, opacity: 0, duration: 1.1, ease: "power2.out", onComplete: () => p.remove() });
+}
+const stage1 = () => runStage(1, "Fix the Layout", stage2);
+const stage2 = () => runStage(2, "Repair the Logic", stage3);
 
 // ---------------------------------------------------------------- STAGE 3: test and ask smart
 async function stage3() {
@@ -386,13 +555,13 @@ function render3() {
   body(`<div class="test-box"><h3>1 · Test the app</h3><p style="margin:2px 0 6px;font-size:.86rem">Click <b>+1 point</b> in the app until you reach ${set.target}.</p>
       <p class="test-status ${S.test ? "ok" : ""}" id="testStatus">${S.test ? "✔ It works!" : `Score: 0 / ${set.target}`}</p></div>
     ${set.ctcr ? `<div class="ai-box"><h3>2 · Ask the AI helper smartly</h3>
-      <p>${set.ctcr === "labelled" ? "A good prompt has four parts: C-T-C-R. Put each piece next to its label." : "Put these prompt pieces in the C-T-C-R order (Context, Task, Constraints, Result)."} Tap a piece, then tap a slot.</p>
+      <p>${set.ctcr === "labelled" ? "A good prompt has four parts: C-T-C-R. Put each piece next to its label." : "Put these prompt pieces in the C-T-C-R order (Context, Task, Constraints, Result)."} Drag each piece into a slot (or tap the piece, then the slot).</p>
       <div class="ctcr-slots">${CTCR.map((c, i) => {
         const k = S.ctcr[i];
         const st = S.ctcrChecked && k ? (k === CTCR[i].key ? "ok" : "no") : "";
-        return `<div class="cslot"><b>${slotLabel(i)}</b><div class="cdrop ${k ? "filled" : ""} ${st}" data-cslot="${i}">${k ? esc(CTCR.find((x) => x.key === k).text) : "tap to place a piece"}</div></div>`;
+        return `<div class="cslot"><b>${slotLabel(i)}</b><div class="cdrop ${k ? "filled" : ""} ${st}" data-cslot="${i}" data-dropzone="ctcr">${k ? esc(CTCR.find((x) => x.key === k).text) : "tap to place a piece"}</div></div>`;
       }).join("")}</div>
-      ${S.ctcrChecked ? `<p class="why ${S.ctcrScore === 1 ? "ok" : ""}">${S.ctcrScore === 1 ? "✔ Perfect prompt order!" : "The right order is Context → Task → Constraints → Result."}</p>` : `<div class="cpieces">${pieces.map((c) => `<button class="cpiece ${ctcrSel === c.key ? "sel" : ""} ${used.has(c.key) ? "used" : ""}" data-piece="${c.key}">${esc(c.text)}</button>`).join("")}</div>
+      ${S.ctcrChecked ? `<p class="why ${S.ctcrScore === 1 ? "ok" : ""}">${S.ctcrScore === 1 ? "✔ Perfect prompt order!" : "The right order is Context → Task → Constraints → Result."}</p>` : `<div class="cpieces">${pieces.map((c) => `<button class="cpiece ${ctcrSel === c.key ? "sel" : ""} ${used.has(c.key) ? "used" : ""}" data-drag data-piece="${c.key}">${esc(c.text)}</button>`).join("")}</div>
       <button class="btn btn-sky small" id="checkCtcr" ${Object.keys(S.ctcr).length === 4 ? "" : "disabled"}>Check my prompt</button>`}</div>` : ""}
     <div class="ai-box"><h3>${set.ctcr ? "3" : "2"} · Safe or unsafe?</h3><p>Is each of these a safe way to code with AI helpers?</p>
       <div class="safety">${S.safetyItems.map((s, i) => {
@@ -423,7 +592,19 @@ $("benchBody").addEventListener("click", (e) => {
 $("benchBody").addEventListener("pointerdown", (e) => {
   if (S.stage !== 3 || S.ctcrChecked) return;
   const p = e.target.closest(".cpiece");
-  if (p) { e.preventDefault(); ctcrSel = ctcrSel === p.dataset.piece ? null : p.dataset.piece; sfx.pop(); keepScroll(render3); return; }
+  if (p) {
+    startDrag(e, p, (el, zone) => {
+      if (!zone.classList.contains("cdrop")) return false;
+      const key = el.dataset.piece;
+      for (const k of Object.keys(S.ctcr)) if (S.ctcr[k] === key) delete S.ctcr[k];
+      S.ctcr[+zone.dataset.cslot] = key;
+      ctcrSel = null;
+      sfx.snap();
+      setTimeout(() => keepScroll(render3), 0);
+      return true;
+    }, () => { ctcrSel = ctcrSel === p.dataset.piece ? null : p.dataset.piece; sfx.pop(); keepScroll(render3); });
+    return;
+  }
   const d = e.target.closest(".cdrop");
   if (d) {
     e.preventDefault();
@@ -471,6 +652,8 @@ async function finishGame() {
   $("attemptTag").textContent = `${S.official ? "OFFICIAL SCORE" : `PRACTICE ROUND ${S.attempt - 1} · NOT COUNTED`} · ${S.grade.label.toUpperCase()} · ${S.band.name.toUpperCase()} LEVEL`;
   $("levelTitle").textContent = S.result.level;
   $("resultsName").textContent = S.player.name;
+  const fixedFirst = all.filter((id) => S.tries[id] === 0).length;
+  $("statusLine").innerHTML = `🐞 ${all.filter((id) => !S.auto[id]).length}/${all.length} bugs squashed (${fixedFirst} first time) · 🧪 Test ${S.test ? "passed ✔" : "not finished"} · 🤖 Safe AI ${Math.round(safetyShare * S.safetyItems.length)}/${S.safetyItems.length}${set.ctcr ? ` · C-T-C-R ${Math.round((ctcr || 0) * 4)}/4` : ""}${S.bestStreak >= 2 ? ` · 🔥 best streak ${S.bestStreak}` : ""}`;
   $("fbGood").textContent = fb.good;
   $("fbWork").textContent = fb.work;
   const rows = [["CSS selectors", bk.sel, 25], ["Box model & flexbox", bk.box, 20], ["Variables & conditions", bk.js, 20], ["DOM event & update", bk.dom, 25], ["Test & safe AI", testAi, 10]];

@@ -4,6 +4,7 @@
 export const BUGS = {
   // ---------- Stage 1: layout (CSS) ----------
   selClass: {
+    target: { sel: ".card,#score-card", ax: 0.04, ay: 0.03 }, where: "on the score card",
     stage: 1, bucket: "sel", file: "style.css",
     report: "The score card should be white with rounded corners, but the style isn't showing.",
     clue: 'The HTML is <div class="card">',
@@ -12,6 +13,7 @@ export const BUGS = {
     hint: "A dot (.) picks a class.",
   },
   selId: {
+    target: { sel: ".card,#score-card", ax: 0.04, ay: 0.03 }, where: "on the score card",
     stage: 1, bucket: "sel", file: "style.css",
     report: "The score card should be white with rounded corners, but the style isn't showing.",
     clue: 'The HTML is <div id="score-card">',
@@ -20,6 +22,7 @@ export const BUGS = {
     hint: "A hash (#) picks an id.",
   },
   selTag: {
+    target: { sel: "#add-btn", ax: 1.05, ay: 0.1 }, where: "on the +1 button",
     stage: 1, bucket: "sel", file: "style.css",
     report: "Every button in the app should be gold, but the +1 button is still grey.",
     clue: 'The HTML is <button id="add-btn">',
@@ -28,6 +31,7 @@ export const BUGS = {
     hint: "A tag name with no symbol picks every element with that tag.",
   },
   pad: {
+    target: { sel: "#add-btn", ax: -0.05, ay: 0.6 }, where: "on the +1 button",
     stage: 1, bucket: "box", file: "style.css",
     report: "The words on the +1 button are touching its edges.",
     code: "button {\n  ▢;\n}", answer: "padding: 10px 22px", options: ["padding: 10px 22px", "margin: 10px 22px", "width: 22px"], broken: "padding: 0",
@@ -35,6 +39,7 @@ export const BUGS = {
     hint: "Padding is the space inside the border.",
   },
   margin: {
+    target: { sel: ".team", ax: 0.92, ay: 0.85 }, where: "between the team boxes",
     stage: 1, bucket: "box", file: "style.css",
     report: "The team boxes are stuck together with no space between them.",
     code: ".team {\n  ▢;\n}", answer: "margin: 6px", options: ["margin: 6px", "padding: 6px", "font-size: 6px"], broken: "margin: 0",
@@ -42,6 +47,7 @@ export const BUGS = {
     hint: "Margin is the space outside the border.",
   },
   flex: {
+    target: { sel: ".teams", ax: 0.5, ay: 0.02 }, where: "on the team row",
     stage: 1, bucket: "box", file: "style.css",
     report: "The team boxes are stacked on top of each other. They should sit side by side in a row.",
     code: ".teams {\n  ▢;\n}", answer: "display: flex", options: ["display: flex", "display: block", "text-align: left", "float: none"], broken: "display: block",
@@ -49,18 +55,21 @@ export const BUGS = {
     hint: "Flexbox puts items in a row.",
   },
   justify: {
+    target: { sel: ".teams", ax: 0.97, ay: 0.5 }, where: "on the team row",
     stage: 1, bucket: "box", file: "style.css",
     report: "The row of teams is squashed to the left. It should be centred across the card.",
     code: ".teams {\n  display: flex;\n  ▢;\n}", answer: "justify-content: center", options: ["justify-content: center", "align-items: center", "text-align: center", "margin: center"], broken: "justify-content: flex-start",
     why: { "align-items: center": "align-items works across the row (up and down), not along it.", "text-align: center": "text-align moves text inside each box, not the boxes.", "margin: center": "center is not a margin value." },
   },
   align: {
+    target: { sel: ".teams", ax: 0.25, ay: 0.98 }, where: "on the team row",
     stage: 1, bucket: "box", file: "style.css",
     report: "The team boxes have different heights and sit at the top of the row. Centre them up and down.",
     code: ".teams {\n  display: flex;\n  justify-content: center;\n  ▢;\n}", answer: "align-items: center", options: ["align-items: center", "justify-content: center", "vertical-align: middle", "line-height: center"], broken: "align-items: flex-start",
     why: { "justify-content: center": "That is already set and works along the row.", "vertical-align: middle": "vertical-align doesn't move flex items.", "line-height: center": "center is not a line-height value." },
   },
   wrap: {
+    target: { sel: ".teams", ax: 0.85, ay: 0.05 }, where: "on the team row",
     stage: 1, bucket: "box", file: "style.css",
     report: "On a small phone the four team boxes squash and spill out. Let them move onto a new line.",
     code: ".teams {\n  display: flex;\n  ▢;\n}", answer: "flex-wrap: wrap", options: ["flex-wrap: wrap", "flex-wrap: nowrap", "overflow: wrap", "display: wrap"], broken: "flex-wrap: nowrap",
@@ -101,6 +110,7 @@ export const BUGS = {
     why: { '"false"': "\"false\" in quotes is text, and any non-empty text counts as true.", 1: "1 counts as true, so the game is over at once." },
   },
   domSel: {
+    step: "SELECT",
     stage: 2, bucket: "dom", file: "script.js",
     report: "The script crashes: “Cannot read properties of null”. It can't find the button.",
     clue: 'The HTML is <button id="add-btn">',
@@ -108,6 +118,7 @@ export const BUGS = {
     why: { '"add-btn"': "Without # it looks for an <add-btn> tag.", '".add-btn"': "A dot looks for a class, but the button has an id." },
   },
   domGet: {
+    step: "SELECT",
     stage: 2, bucket: "dom", file: "script.js",
     report: "Step 1 of the DOM workflow: SELECT the button so the code can use it.",
     code: "const btn = document.▢(\"#add-btn\");", answer: "querySelector", options: ["querySelector", "getElement", "findButton", "select"], broken: "findButton",
@@ -115,6 +126,7 @@ export const BUGS = {
     hint: "querySelector finds an element using a CSS selector.",
   },
   domEvent: {
+    step: "LISTEN",
     stage: 2, bucket: "dom", file: "script.js",
     report: "Step 2: LISTEN for an event. Clicking the button does nothing yet.",
     code: "btn.addEventListener(\"▢\", addPoint);", answer: "click", options: ["click", "press", "tap", "onclick"], broken: "press",
@@ -122,6 +134,7 @@ export const BUGS = {
     hint: "The event for a mouse click or a finger tap is \"click\".",
   },
   domUpdate: {
+    step: "UPDATE",
     stage: 2, bucket: "dom", file: "script.js",
     report: "Step 3: UPDATE the page. The score goes up in the code, but the number on screen doesn't change.",
     code: "scoreText.▢ = score;", answer: "textContent", options: ["textContent", "value", "style", "src"], broken: "value",

@@ -121,19 +121,43 @@ const BASE_CSS = `*{box-sizing:border-box}
 @media (max-height:330px){body{padding:6px}h1{font-size:1rem!important;margin:0 0 4px!important}.teams{min-height:0}.team{padding:4px 8px!important}.score{margin:4px 0}#message{font-size:1rem!important}}`;
 // The real page in the preview: our helper script reports errors and progress to the game.
 const HARNESS = `window.onerror=function(m){parent.postMessage({bb:"error",msg:String(m).replace(/^Uncaught /,"")},"*");return true};
-window.addEventListener("DOMContentLoaded",function(){var s=document.getElementById("score"),m=document.getElementById("message");
-new MutationObserver(function(){parent.postMessage({bb:"score",v:s.textContent},"*")}).observe(s,{childList:true,characterData:true,subtree:true});
+window.addEventListener("DOMContentLoaded",function(){var s=document.getElementById("score"),m=document.getElementById("message"),last=s.textContent;
+new MutationObserver(function(){if(s.textContent===last)return;last=s.textContent;parent.postMessage({bb:"score",v:s.textContent},"*");
+var btn=document.getElementById("add-btn"),r=btn.getBoundingClientRect(),p=document.createElement("span");p.className="plus1";p.textContent="+1";
+p.style.left=(r.left+scrollX+r.width/2-14)+"px";p.style.top=(r.top+scrollY-10)+"px";document.body.appendChild(p);setTimeout(function(){p.remove()},900)})
+.observe(s,{childList:true,characterData:true,subtree:true});
 new MutationObserver(function(){parent.postMessage({bb:"message",v:m.textContent},"*")}).observe(m,{childList:true,characterData:true,subtree:true});
-document.addEventListener("click",function(e){if(e.target.closest("button"))parent.postMessage({bb:"click"},"*")},true)});`;
-export function appPage(set, fixed, extraCss = "") {
+document.addEventListener("click",function(e){if(e.target.closest("#add-btn"))parent.postMessage({bb:"click"},"*")},true)});
+function placeBugs(){var MK=window.__MK||[];document.querySelectorAll(".bbug").forEach(function(b){b.remove()});
+MK.forEach(function(k,i){var el=document.querySelector(k.sel);if(!el)return;var r=el.getBoundingClientRect();var b=document.createElement("button");
+b.className="bbug"+(k.splat?" splat":"")+(k.active?" act":"");b.textContent=k.splat?"💥":(i%3===2?"🪲":"🐞");b.setAttribute("aria-label","Inspect this bug");
+var x=r.left+scrollX+r.width*k.ax-17,y=r.top+scrollY+r.height*k.ay-17;b.style.left=Math.max(2,Math.min(innerWidth-38,x))+"px";b.style.top=Math.max(2,y)+"px";b.style.animationDelay=(i*.17)+"s";
+b.onclick=function(e){e.preventDefault();e.stopPropagation();parent.postMessage({bb:"inspect",id:k.id},"*")};document.body.appendChild(b)})}
+addEventListener("load",placeBugs);addEventListener("resize",placeBugs);`;
+const BUG_CSS = `.bbug{position:absolute;z-index:9;width:34px;height:34px;border:0;background:rgba(255,255,255,.92);border-radius:50%;font-size:19px;line-height:34px;padding:0;cursor:pointer;box-shadow:0 3px 10px rgba(6,26,58,.35);animation:wig 1.1s ease-in-out infinite}
+.bbug:hover{transform:scale(1.15)}.bbug.act{box-shadow:0 0 0 4px #f6c453,0 3px 10px rgba(6,26,58,.35)}
+.bbug.splat{animation:spl .8s forwards;pointer-events:none;background:none;box-shadow:none;font-size:30px}
+@keyframes wig{0%,100%{rotate:-14deg}50%{rotate:14deg}}@keyframes spl{0%{scale:.6;opacity:1}40%{scale:1.7}100%{scale:2.2;opacity:0}}
+.plus1{position:absolute;z-index:9;font:900 22px Nunito,sans-serif;color:#16a34a;text-shadow:0 2px 0 #fff;animation:up .9s forwards;pointer-events:none}
+@keyframes up{to{transform:translateY(-46px);opacity:0}}
+#message:not(:empty){animation:pop .5s}@keyframes pop{0%{transform:scale(.3)}70%{transform:scale(1.25)}100%{transform:scale(1)}}`;
+// opts: extraCss, markers: [{id, sel, ax, ay, active, splat}]
+export function appPage(set, fixed, opts = {}) {
+  if (typeof opts === "string") opts = { extraCss: opts };
   const v = values(set, fixed);
   v.__cardQ = set.s1.includes("selId") ? "selId" : "selClass";
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Quizmas Score Counter</title>
-<style>${BASE_CSS}\n${appCss(v)}${extraCss}</style><script>${HARNESS}<\/script></head><body>
+<style>${BASE_CSS}\n${BUG_CSS}\n${appCss(v)}${opts.extraCss || ""}</style><script>window.__MK=${JSON.stringify(opts.markers || [])};${HARNESS}<\/script></head><body>
 ${appHtml(set)}
 <script>
 ${appJs(v, set)}
 <\/script></body></html>`;
+}
+// The script with a token in place of each unfixed bug in `show` (used to draw 🐞 in the code view).
+export function jsWithTokens(set, fixed, show) {
+  const v = values(set, fixed);
+  for (const id of show) if (fixed[id] == null) v[id] = "\u0001" + id + "\u0001";
+  return appJs(v, set);
 }
 // What students see in the Code view.
 export function codeFiles(set, fixed) {
