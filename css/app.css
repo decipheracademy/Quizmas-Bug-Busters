@@ -427,3 +427,4 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; margin: 0; line-heig
 .dock-row { display: flex; align-items: center; gap: 8px; }
 @media (orientation: landscape) and (max-height: 520px) { .fix-dock .tray-label { display: none; } .fix-dock { gap: 4px; } .dock-row .tool { padding: 5px 10px; } }
 @media (orientation: portrait) { .fix-dock .tray-label { display: none; } }
+@media (orientation: portrait) and (min-width: 700px) { .browser { height: 42vh; } }
